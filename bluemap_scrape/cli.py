@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import re
 import sys
 from collections import Counter
@@ -138,6 +139,63 @@ def _cmd_path(args) -> int:
     return 0
 
 
+def _cmd_download(args) -> int:
+    from .scraper import BBox, FetchError, Fetcher, MapScraper, fetch_webapp
+
+    fetcher = Fetcher(timeout=args.timeout, retries=args.retries, delay=args.delay)
+    try:
+        webapp = fetch_webapp(args.url, fetcher)
+    except FetchError as e:
+        print(f"error: cannot read the webapp settings: {e}", file=sys.stderr)
+        return 2
+
+    if args.all:
+        maps = webapp.maps
+    elif args.map:
+        maps = args.map
+    else:
+        print("Maps on this BlueMap (pick with --map ID, or --all):")
+        for m in webapp.maps:
+            print(f"  {m}")
+        return 0
+
+    os.makedirs(args.out, exist_ok=True)
+    with open(os.path.join(args.out, "settings.json"), "w", encoding="utf-8") as f:
+        json.dump(webapp.settings, f, indent=2)
+
+    bbox = BBox(*args.bbox) if args.bbox else None
+    if bbox and (bbox.min_x > bbox.max_x or bbox.min_z > bbox.max_z):
+        print("error: --bbox wants MIN_X MIN_Z MAX_X MAX_Z", file=sys.stderr)
+        return 2
+
+    failed = 0
+    for map_id in maps:
+        if map_id not in webapp.maps:
+            print(f"warning: {map_id!r} is not in the webapp's map list, trying anyway", file=sys.stderr)
+        scraper = MapScraper(
+            webapp, map_id, args.out, fetcher,
+            workers=args.workers, hires=not args.no_hires, bbox=bbox,
+            max_hires=args.max_hires, probe_empty=args.probe_empty, refresh=args.refresh,
+        )
+        try:
+            stats = scraper.run()
+        except FetchError as e:
+            print(f"error: [{map_id}] {e}", file=sys.stderr)
+            failed += 1
+            continue
+        print(
+            f"[{map_id}] lowres {stats.lowres_found} tiles, hires {stats.hires_found} tiles "
+            f"({stats.hires_missing} empty), {stats.skipped_existing} already on disk, "
+            f"{len(stats.failed)} failed -> {scraper.out}"
+        )
+        for msg in stats.failed[:10]:
+            print(f"  failed: {msg}", file=sys.stderr)
+        if stats.failed:
+            failed += 1
+    print(f"{fetcher.requests} requests, {fetcher.bytes / 1e6:.1f} MB downloaded")
+    return 1 if failed else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="bluemap-scrape", description="Decode BlueMap hires (.prbm) tiles.")
     sub = p.add_subparsers(dest="command", required=True)
@@ -164,6 +222,24 @@ def build_parser() -> argparse.ArgumentParser:
     i.add_argument("--textures")
     i.add_argument("--groups", type=int, default=20, help="number of material groups to list")
     i.set_defaults(func=_cmd_info)
+
+    dl = sub.add_parser("download", help="download all tiles of a map from a BlueMap website")
+    dl.add_argument("url", help="the BlueMap web page, e.g. https://example.org/bluemap/")
+    dl.add_argument("--map", action="append", help="map id to download (repeatable); omit to list maps")
+    dl.add_argument("--all", action="store_true", help="download every map")
+    dl.add_argument("-o", "--out", default="bluemap-data", help="output directory (default: bluemap-data)")
+    dl.add_argument("--workers", type=int, default=8, help="parallel requests (default: 8)")
+    dl.add_argument("--delay", type=float, default=0.0, help="minimum seconds between requests")
+    dl.add_argument("--timeout", type=float, default=30)
+    dl.add_argument("--retries", type=int, default=3)
+    dl.add_argument("--bbox", nargs=4, type=int, metavar=("MIN_X", "MIN_Z", "MAX_X", "MAX_Z"),
+                    help="only tiles overlapping this block area")
+    dl.add_argument("--no-hires", action="store_true", help="only download lowres tiles")
+    dl.add_argument("--max-hires", type=int, help="stop after this many hires tiles (closest to start first)")
+    dl.add_argument("--probe-empty", action="store_true",
+                    help="also request hires tiles where lowres shows nothing visible")
+    dl.add_argument("--refresh", action="store_true", help="re-download tiles already on disk")
+    dl.set_defaults(func=_cmd_download)
 
     t = sub.add_parser("path", help="tile path for a world block position")
     t.add_argument("x", type=int)

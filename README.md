@@ -1,15 +1,58 @@
 # bluemap-scrape
 
-Decodes [BlueMap](https://github.com/BlueMap-Minecraft/BlueMap) hires tiles (`.prbm`) into a list of
-block faces: world position, texture, direction, sky light and block light.
+Downloads [BlueMap](https://github.com/BlueMap-Minecraft/BlueMap) maps and decodes their hires
+tiles (`.prbm`) into a list of block faces: world position, texture, direction, sky light and
+block light.
 
-Pure Python 3.9+, no dependencies.
+Pure Python 3.9+, no dependencies. Pillow speeds up PNG decoding when installed.
 
 ```bash
 pip install -e .
 ```
 
-## What you need from a map
+## Downloading a map
+
+List the maps on a BlueMap site:
+
+```bash
+bluemap-scrape download https://example.org/bluemap/
+```
+
+Download one map:
+
+```bash
+bluemap-scrape download https://example.org/bluemap/ --map overworld -o bluemap-data
+```
+
+Only an area (block coordinates MIN_X MIN_Z MAX_X MAX_Z):
+
+```bash
+bluemap-scrape download https://example.org/bluemap/ --map overworld --bbox -1000 -1000 1000 1000
+```
+
+Files are saved in BlueMap's own layout (`bluemap-data/maps/<map>/tiles/…`, plus `settings.json`,
+`textures.json` and a snapshot of `live/markers.json` and `live/players.json`). Reruns skip what is
+already on disk, so an interrupted download can be resumed by running the same command again.
+
+**Only tiles that exist are requested.** The scraper walks down the lowres pyramid. A BlueMap
+lowres tile marks exactly which tiles one level down were rendered, and LOD 1 marks single
+blocks. So it can predict every hires tile without probing the grid. On the official demo map
+this was exact: 0 tiles missed, 0 requests wasted.
+
+**Big maps are big.** The demo overworld has about 1,970 lowres tiles (330 MB) and about 440,000
+hires tiles. Use `--bbox`, `--no-hires` (lowres only) or `--max-hires N` (closest to the start
+position first) to keep it manageable. Use `--workers` and `--delay` to stay polite to the server.
+
+Other options: `--all` (every map), `--refresh` (re-download), `--probe-empty` (also request hires
+positions where lowres shows nothing visible), `--timeout`, `--retries`.
+
+Limits: the top LOD is found by flood-filling from the map's start position and (0, 0), so
+parts of the world that are completely separate at the top LOD (12,500 blocks per tile by
+default) are only found with `--bbox`. Servers that need authentication aren't supported.
+
+## Decoding tiles
+
+### What you need from a map
 
 All files live under `<webroot>/maps/<map-id>/`:
 
@@ -22,7 +65,7 @@ All files live under `<webroot>/maps/<map-id>/`:
 Tile coordinates come from the tile's path (`x-2/6/z1/2.prbm` → tile −26, 12). The flattened
 form `x-2_6_z1_2.prbm` also works, as does `--tile X Z`.
 
-## Usage
+### Usage
 
 Find the tile that contains a block:
 
@@ -51,7 +94,7 @@ bluemap-scrape decode tiles/0/**/*.prbm --textures textures.json --texture '_ore
 Other options: `--format jsonl`, `--min-y`/`--max-y`, `--exclude-texture REGEX`, `--local`
 (tile-local coordinates). `bluemap-scrape info TILE` prints the raw structure of a tile.
 
-### As a library
+#### As a library
 
 ```python
 from bluemap_scrape import load, iter_faces, load_textures, load_hires_grid, coords_from_path
