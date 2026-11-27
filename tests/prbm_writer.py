@@ -41,8 +41,9 @@ class TriangleModel:
         self.add_triangle((*c0, *c1, *c2), material, **kw)
         self.add_triangle((*c0, *c2, *c3), material, **kw)
 
-    def add_cube_face(self, x, y, z, direction, material, **kw):
-        """A full block face of block (x, y, z), wound so its normal points outward."""
+    def add_cube_face(self, x, y, z, direction, material, inward=False, **kw):
+        """A full block face of block (x, y, z), wound so its normal points outward
+        (or inward, like the inner faces of double-sided models such as spawners)."""
         x0, y0, z0, x1, y1, z1 = x, y, z, x + 1, y + 1, z + 1
         quads = {
             "up": ((x0, y1, z0), (x0, y1, z1), (x1, y1, z1), (x1, y1, z0)),
@@ -52,7 +53,10 @@ class TriangleModel:
             "west": ((x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0)),
             "east": ((x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (x1, y0, z1)),
         }
-        self.add_quad(*quads[direction], material, **kw)
+        c0, c1, c2, c3 = quads[direction]
+        if inward:
+            c1, c3 = c3, c1
+        self.add_quad(c0, c1, c2, c3, material, **kw)
 
     @property
     def size(self):

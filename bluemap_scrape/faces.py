@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Iterator, Sequence
+from typing import Collection, Iterator, Sequence
 
 from .prbm import PRBMTile
 
@@ -74,12 +74,15 @@ def iter_faces(
     tile: PRBMTile,
     origin: tuple[int, int] = (0, 0),
     textures: Sequence[str] | None = None,
+    materials: Collection[int] | None = None,
 ) -> Iterator[Face]:
     """Yield the faces of a decoded tile.
 
     ``origin`` is the world (x, z) of the tile (``HiresGrid.tile_origin``); with the
     default ``(0, 0)`` block coordinates are tile-local. ``textures`` maps material
     indices to names (``load_textures``); without it textures are named ``"#<index>"``.
+    ``materials`` limits the output to these material indices, skipping all other
+    geometry (much faster when looking for specific blocks).
     """
     if tile.indices is not None:
         raise NotImplementedError("indexed PRBM geometry is not produced by BlueMap")
@@ -95,8 +98,21 @@ def iter_faces(
         i = v * 3
         return (pos[i] + ox, pos[i + 1], pos[i + 2] + oz)
 
-    tri_count = tile.vertex_count // 3
-    t = 0
+    total = tile.vertex_count // 3
+    if materials is None:
+        ranges = [(0, total)]
+    else:
+        ranges = [
+            (g.start // 3, min((g.start + g.count) // 3, total))
+            for g in tile.groups
+            if g.material in materials
+        ]
+    for first, tri_count in ranges:
+        yield from _faces_in_range(tile, first, tri_count, point, textures, sun, blk, col)
+
+
+def _faces_in_range(tile, first, tri_count, point, textures, sun, blk, col) -> Iterator[Face]:
+    t = first
     while t < tri_count:
         v0 = t * 3
         a, b, c = point(v0), point(v0 + 1), point(v0 + 2)

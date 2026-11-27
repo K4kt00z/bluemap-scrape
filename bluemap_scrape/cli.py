@@ -132,6 +132,35 @@ def _cmd_info(args) -> int:
     return 0
 
 
+def _cmd_spawners(args) -> int:
+    from .spawners import BlockFinder, SPAWNER_TEXTURES, scan_directory
+
+    map_dir = args.map_dir
+    textures = args.textures or os.path.join(map_dir, "textures.json")
+    settings = args.settings or os.path.join(map_dir, "settings.json")
+    if not os.path.isdir(os.path.join(map_dir, "tiles", "0")):
+        print(f"error: {map_dir} has no tiles/0 directory (expected a downloaded map, "
+              "e.g. bluemap-data/maps/overworld)", file=sys.stderr)
+        return 2
+    if not os.path.exists(textures):
+        print(f"error: {textures} not found (use --textures)", file=sys.stderr)
+        return 2
+    grid = load_hires_grid(settings) if os.path.exists(settings) else HiresGrid()
+    finder = BlockFinder(load_textures(textures), args.texture or SPAWNER_TEXTURES)
+    scan_directory(map_dir, finder, grid, workers=args.workers)
+    out = args.out or os.path.join(map_dir, "spawners.csv" if not args.texture else "blocks.csv")
+    finder.write_csv(out)
+    counts = {}
+    for block in finder.found.values():
+        counts[block.type] = counts.get(block.type, 0) + 1
+    print(f"{finder.tiles_scanned} tiles scanned, {len(finder.found)} found -> {out}")
+    for kind, n in sorted(counts.items()):
+        print(f"  {n:6d}  {kind}")
+    for err in finder.errors[:10]:
+        print(f"  error: {err}", file=sys.stderr)
+    return 1 if finder.errors else 0
+
+
 def _cmd_path(args) -> int:
     grid = load_hires_grid(args.settings) if args.settings else HiresGrid()
     tx, tz = grid.tile_of_block(args.x, args.z)
@@ -176,6 +205,7 @@ def _cmd_download(args) -> int:
             webapp, map_id, args.out, fetcher,
             workers=args.workers, hires=not args.no_hires, bbox=bbox,
             max_hires=args.max_hires, probe_empty=args.probe_empty, refresh=args.refresh,
+            find_spawners=not args.no_spawners,
         )
         try:
             stats = scraper.run()
@@ -188,6 +218,8 @@ def _cmd_download(args) -> int:
             f"({stats.hires_missing} empty), {stats.skipped_existing} already on disk, "
             f"{len(stats.failed)} failed -> {scraper.out}"
         )
+        if scraper.finder is not None:
+            print(f"[{map_id}] {stats.spawners} spawners -> {scraper.spawners_path}")
         for msg in stats.failed[:10]:
             print(f"  failed: {msg}", file=sys.stderr)
         if stats.failed:
@@ -239,7 +271,18 @@ def build_parser() -> argparse.ArgumentParser:
     dl.add_argument("--probe-empty", action="store_true",
                     help="also request hires tiles where lowres shows nothing visible")
     dl.add_argument("--refresh", action="store_true", help="re-download tiles already on disk")
+    dl.add_argument("--no-spawners", action="store_true",
+                    help="don't write maps/<map>/spawners.csv")
     dl.set_defaults(func=_cmd_download)
+
+    sp = sub.add_parser("spawners", help="list spawners in a downloaded map")
+    sp.add_argument("map_dir", help="a downloaded map, e.g. bluemap-data/maps/overworld")
+    sp.add_argument("-o", "--out", help="CSV file to write (default: <map_dir>/spawners.csv)")
+    sp.add_argument("--textures", help="textures.json (default: <map_dir>/textures.json)")
+    sp.add_argument("--settings", help="settings.json (default: <map_dir>/settings.json)")
+    sp.add_argument("--texture", help="find other blocks instead: texture regex, e.g. 'diamond_ore$'")
+    sp.add_argument("--workers", type=int, default=4)
+    sp.set_defaults(func=_cmd_spawners)
 
     t = sub.add_parser("path", help="tile path for a world block position")
     t.add_argument("x", type=int)

@@ -43,6 +43,37 @@ this was exact: 0 tiles missed, 0 requests wasted.
 hires tiles. Use `--bbox`, `--no-hires` (lowres only) or `--max-hires N` (closest to the start
 position first) to keep it manageable. Use `--workers` and `--delay` to stay polite to the server.
 
+### Spawners
+
+While downloading, every hires tile is checked for spawners. Their positions go to
+`bluemap-data/maps/<map>/spawners.csv`:
+
+```
+x,y,z,type,sunlight,blocklight,tile
+51,82,-282,spawner,0,0,tiles/0/x1/z-9.prbm.gz
+```
+
+`type` is `spawner`, `trial_spawner` or `trial_spawner_ominous`. Separate runs add up: rows for
+tiles that weren't part of a run are kept. Use `--no-spawners` to turn it off. To rebuild the
+list from tiles already on disk:
+
+```bash
+bluemap-scrape spawners bluemap-data/maps/overworld
+```
+
+The same command finds other blocks by texture, e.g. `--texture 'diamond_ore$' -o diamonds.csv`.
+
+What you can and can't get:
+
+- **The mob type isn't available.** It's in the spawner's block-entity data, which BlueMap
+  doesn't put into tiles.
+- Spawners are found even when fully buried, because the spawner model's inner faces are never
+  culled.
+- **But BlueMap's cave removal still applies.** With the default overworld settings, unlit faces
+  below y=55 are dropped, so most dungeon and trial-chamber spawners aren't in the tiles at all.
+  The Nether and End keep everything by default; on the demo Nether a 1000×1000 area gave 6
+  fortress blaze spawners.
+
 Other options: `--all` (every map), `--refresh` (re-download), `--probe-empty` (also request hires
 positions where lowres shows nothing visible), `--timeout`, `--retries`.
 

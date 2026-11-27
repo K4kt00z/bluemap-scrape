@@ -34,7 +34,7 @@ import sys
 from array import array
 from dataclasses import dataclass, field
 
-__all__ = ["Attribute", "Group", "PRBMError", "PRBMTile", "decode", "load"]
+__all__ = ["Attribute", "Group", "PRBMError", "PRBMTile", "decode", "load", "peek_materials"]
 
 # encoding id -> (array typecode, byte size, max value for normalization)
 _ENCODINGS = {
@@ -212,3 +212,37 @@ def load(path: str) -> PRBMTile:
     """Read and decode a ``.prbm`` or ``.prbm.gz`` file."""
     with open(path, "rb") as f:
         return decode(f.read())
+
+
+def peek_materials(data: bytes) -> set[int]:
+    """Material indices used by a tile, read without decoding the vertex data."""
+    if data[:2] == _GZIP_MAGIC:
+        data = gzip.decompress(data)
+    if len(data) < 8 or data[0] != 1:
+        raise PRBMError("not a PRBM version 1 tile")
+    flags = data[1]
+    indexed = bool(flags >> 7 & 1)
+    order = "big" if flags >> 5 & 1 else "little"
+    vertex_count = int.from_bytes(data[2:5], order)
+    index_count = int.from_bytes(data[5:8], order)
+    pos = 8
+    for _ in range(flags & 0x1F):
+        end = data.find(b"\x00", pos)
+        if end < 0 or end + 1 >= len(data):
+            raise PRBMError("truncated attribute header")
+        aflags = data[end + 1]
+        encoding = aflags & 0x0F
+        if encoding not in _ENCODINGS:
+            raise PRBMError(f"unknown attribute encoding {encoding}")
+        pos = _align4(end + 2) + _ENCODINGS[encoding][1] * ((aflags >> 4 & 3) + 1) * vertex_count
+    if indexed:
+        pos = _align4(pos) + (4 if flags >> 6 & 1 else 2) * index_count
+    pos = _align4(pos)
+    materials = set()
+    while pos + 4 <= len(data):
+        material = int.from_bytes(data[pos : pos + 4], order, signed=True)
+        if material == -1:
+            return materials
+        materials.add(material)
+        pos += 12
+    raise PRBMError("material groups are not terminated")

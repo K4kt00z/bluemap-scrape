@@ -162,6 +162,7 @@ class ScrapeStats:
     hires_found: int = 0
     hires_missing: int = 0
     skipped_existing: int = 0
+    spawners: int = 0
     failed: list[str] = field(default_factory=list)
 
 
@@ -197,6 +198,7 @@ class MapScraper:
         bbox: BBox | None = None,
         max_hires: int | None = None,
         probe_empty: bool = False,
+        find_spawners: bool = False,
         refresh: bool = False,
         log: Callable[[str], None] | None = None,
     ):
@@ -208,6 +210,10 @@ class MapScraper:
         self.bbox = bbox
         self.max_hires = max_hires
         self.probe_empty = probe_empty
+        self.find_spawners = find_spawners
+        self.finder = None  # spawners.BlockFinder, set up once textures.json is known
+        self.spawners_path = os.path.join(out_dir, "maps", map_id, "spawners.csv")
+        self._grid: HiresGrid | None = None
         self.refresh = refresh
         self.log = log or (lambda msg: print(msg, file=sys.stderr))
         self.map_url = webapp.map_url(map_id)
@@ -293,6 +299,9 @@ class MapScraper:
                 with self._cache_lock:
                     self.stats.skipped_existing += 1
                 if lod == 0:
+                    if self.finder is not None:
+                        with open(self._local(existing), "rb") as f:
+                            self._scan(f.read(), x, z, existing)
                     return True, None
                 with open(self._local(existing), "rb") as f:
                     return True, f.read()
@@ -315,7 +324,13 @@ class MapScraper:
             import gzip
             body = gzip.decompress(body)
         self._save(save_rel, body)
+        if lod == 0 and self.finder is not None:
+            self._scan(body, x, z, save_rel)
         return True, (body if lod else None)
+
+    def _scan(self, data: bytes, x: int, z: int, rel: str) -> None:
+        for block in self.finder.scan(data, self._grid.tile_origin(x, z), rel):
+            self.log(f"[{self.map_id}] {block.type} at {block.x} {block.y} {block.z}")
 
     def _fetch_many(self, lod: int, coords: Iterable[tuple[int, int]]) -> dict[tuple[int, int], bytes | None]:
         """Fetch tiles concurrently; returns the ones that exist."""
@@ -348,6 +363,9 @@ class MapScraper:
             self._run()
         finally:
             self._write_cache()
+            if self.finder is not None:
+                self.finder.write_csv(self.spawners_path, keep_from_existing=True)
+                self.stats.spawners = len(self.finder.found)
         return self.stats
 
     def _run(self) -> None:
@@ -361,6 +379,9 @@ class MapScraper:
         lod_factor = int(lowres_cfg.get("lodFactor", 5))
         lod_count = int(lowres_cfg.get("lodCount", 3))
         start = _vec2(settings.get("startPos"), (0, 0))
+        self._grid = grid
+        if self.find_spawners and self.want_hires:
+            self._setup_finder()
 
         def lod_span(lod: int) -> tuple[int, int]:
             scale = lod_factor ** (lod - 1)
@@ -412,6 +433,18 @@ class MapScraper:
             ordered = ordered[: self.max_hires]
         self.log(f"[{self.map_id}] lod 0 (hires): fetching {len(ordered)} tiles")
         self._fetch_many(0, ordered)
+
+    def _setup_finder(self) -> None:
+        from .spawners import spawner_finder
+        from .tiles import load_textures
+
+        path = self._local("textures.json")
+        if not os.path.exists(path):
+            self.log(f"warning: [{self.map_id}] no textures.json, cannot look for spawners")
+            return
+        self.finder = spawner_finder(load_textures(path))
+        if not self.finder.materials:
+            self.log(f"warning: [{self.map_id}] this map has no spawner textures")
 
     def _flood(self, lod: int, seeds: set[tuple[int, int]]) -> dict[tuple[int, int], bytes | None]:
         found: dict[tuple[int, int], bytes | None] = {}
