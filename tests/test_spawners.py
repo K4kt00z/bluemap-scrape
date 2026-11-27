@@ -12,7 +12,7 @@ from bluemap_scrape import HiresGrid, decode, iter_faces, path_from_coords  # no
 from bluemap_scrape.cli import main  # noqa: E402
 from bluemap_scrape.prbm import peek_materials  # noqa: E402
 from bluemap_scrape.scraper import BBox, Fetcher, MapScraper, fetch_webapp  # noqa: E402
-from bluemap_scrape.spawners import BlockFinder, assign_blocks, spawner_finder  # noqa: E402
+from bluemap_scrape.finders import SPAWNERS, BlockFinder, assign_blocks, make_finder  # noqa: E402
 
 TEXTURES = [
     "bluemap:missing",
@@ -32,7 +32,7 @@ def spawner(m, x, y, z, outer=SIDES, material=2):
 
 
 def found(model, origin=(0, 0)):
-    finder = spawner_finder(TEXTURES)
+    finder = make_finder("spawners", TEXTURES)
     finder.scan(write(model), origin, "t")
     return {(b.x, b.y, b.z): b.type for b in finder.found.values()}
 
@@ -78,7 +78,7 @@ def test_peek_materials_and_skip():
     assert peek_materials(write(TriangleModel())) == set()
     stone_only = TriangleModel()
     stone_only.add_cube_face(0, 0, 0, "up", material=1)
-    finder = BlockFinder(TEXTURES)
+    finder = BlockFinder(TEXTURES, SPAWNERS)
     assert finder.scan(write(stone_only), (0, 0), "t") == []
     assert finder.tiles_scanned == 1
 
@@ -127,16 +127,16 @@ def test_download_writes_spawners_csv_and_merges_runs(tmp_path, no_proxy):  # no
 
         # first run: only the area around one spawner
         (sx, sy, sz), _ = next(iter(spawners.items()))
-        stats = MapScraper(webapp, "world", str(tmp_path), fetcher, find_spawners=True,
+        stats = MapScraper(webapp, "world", str(tmp_path), fetcher, find=["spawners"],
                            bbox=BBox(sx, sz, sx, sz), log=lambda m: None).run()
         assert _read(out) == {(sx, sy, sz)}
-        assert stats.spawners == 1
+        assert stats.found["spawners"] == 1
 
         # second run: whole map, partly from disk; earlier rows aren't duplicated
-        stats = MapScraper(webapp, "world", str(tmp_path), fetcher, find_spawners=True,
+        stats = MapScraper(webapp, "world", str(tmp_path), fetcher, find=["spawners"],
                            log=lambda m: None).run()
         assert _read(out) == set(spawners)
-        assert stats.spawners == len(spawners)
+        assert stats.found["spawners"] == len(spawners)
     finally:
         server.close()
 

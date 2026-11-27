@@ -132,33 +132,41 @@ def _cmd_info(args) -> int:
     return 0
 
 
-def _cmd_spawners(args) -> int:
-    from .spawners import BlockFinder, SPAWNER_TEXTURES, scan_directory
+def _cmd_find(args) -> int:
+    from .finders import make_finder, scan_directory, texture_finder
 
     map_dir = args.map_dir
-    textures = args.textures or os.path.join(map_dir, "textures.json")
+    textures_path = args.textures or os.path.join(map_dir, "textures.json")
     settings = args.settings or os.path.join(map_dir, "settings.json")
     if not os.path.isdir(os.path.join(map_dir, "tiles", "0")):
         print(f"error: {map_dir} has no tiles/0 directory (expected a downloaded map, "
               "e.g. bluemap-data/maps/overworld)", file=sys.stderr)
         return 2
-    if not os.path.exists(textures):
-        print(f"error: {textures} not found (use --textures)", file=sys.stderr)
+    if not os.path.exists(textures_path):
+        print(f"error: {textures_path} not found (use --textures)", file=sys.stderr)
+        return 2
+    textures = load_textures(textures_path)
+    if args.texture:
+        finders = {"blocks": texture_finder(textures, args.texture)}
+    else:
+        finders = {name: make_finder(name, textures) for name in args.what}
+    if args.out and len(finders) > 1:
+        print("error: --out needs a single kind (e.g. --what containers)", file=sys.stderr)
         return 2
     grid = load_hires_grid(settings) if os.path.exists(settings) else HiresGrid()
-    finder = BlockFinder(load_textures(textures), args.texture or SPAWNER_TEXTURES)
-    scan_directory(map_dir, finder, grid, workers=args.workers)
-    out = args.out or os.path.join(map_dir, "spawners.csv" if not args.texture else "blocks.csv")
-    finder.write_csv(out)
-    counts = {}
-    for block in finder.found.values():
-        counts[block.type] = counts.get(block.type, 0) + 1
-    print(f"{finder.tiles_scanned} tiles scanned, {len(finder.found)} found -> {out}")
-    for kind, n in sorted(counts.items()):
-        print(f"  {n:6d}  {kind}")
-    for err in finder.errors[:10]:
-        print(f"  error: {err}", file=sys.stderr)
-    return 1 if finder.errors else 0
+    scan_directory(map_dir, list(finders.values()), grid, workers=args.workers)
+
+    errors = 0
+    for name, finder in finders.items():
+        out = args.out or os.path.join(map_dir, f"{name}.csv")
+        finder.write_csv(out)
+        print(f"{name}: {len(finder.found)} found in {finder.tiles_scanned} tiles -> {out}")
+        for kind, n in finder.counts().items():
+            print(f"  {n:7d}  {kind}")
+        for err in finder.errors[:10]:
+            print(f"  error: {err}", file=sys.stderr)
+        errors += len(finder.errors)
+    return 1 if errors else 0
 
 
 def _cmd_path(args) -> int:
@@ -205,7 +213,7 @@ def _cmd_download(args) -> int:
             webapp, map_id, args.out, fetcher,
             workers=args.workers, hires=not args.no_hires, bbox=bbox,
             max_hires=args.max_hires, probe_empty=args.probe_empty, refresh=args.refresh,
-            find_spawners=not args.no_spawners,
+            find=[n for n, off in (("spawners", args.no_spawners), ("containers", args.no_containers)) if not off],
         )
         try:
             stats = scraper.run()
@@ -218,8 +226,8 @@ def _cmd_download(args) -> int:
             f"({stats.hires_missing} empty), {stats.skipped_existing} already on disk, "
             f"{len(stats.failed)} failed -> {scraper.out}"
         )
-        if scraper.finder is not None:
-            print(f"[{map_id}] {stats.spawners} spawners -> {scraper.spawners_path}")
+        for name, count in stats.found.items():
+            print(f"[{map_id}] {count} {name} -> {scraper.found_paths[name]}")
         for msg in stats.failed[:10]:
             print(f"  failed: {msg}", file=sys.stderr)
         if stats.failed:
@@ -273,16 +281,29 @@ def build_parser() -> argparse.ArgumentParser:
     dl.add_argument("--refresh", action="store_true", help="re-download tiles already on disk")
     dl.add_argument("--no-spawners", action="store_true",
                     help="don't write maps/<map>/spawners.csv")
+    dl.add_argument("--no-containers", action="store_true",
+                    help="don't write maps/<map>/containers.csv")
     dl.set_defaults(func=_cmd_download)
 
-    sp = sub.add_parser("spawners", help="list spawners in a downloaded map")
-    sp.add_argument("map_dir", help="a downloaded map, e.g. bluemap-data/maps/overworld")
-    sp.add_argument("-o", "--out", help="CSV file to write (default: <map_dir>/spawners.csv)")
-    sp.add_argument("--textures", help="textures.json (default: <map_dir>/textures.json)")
-    sp.add_argument("--settings", help="settings.json (default: <map_dir>/settings.json)")
-    sp.add_argument("--texture", help="find other blocks instead: texture regex, e.g. 'diamond_ore$'")
-    sp.add_argument("--workers", type=int, default=4)
-    sp.set_defaults(func=_cmd_spawners)
+    from .finders import FINDERS
+
+    def add_find(name, help, what):
+        f = sub.add_parser(name, help=help)
+        f.add_argument("map_dir", help="a downloaded map, e.g. bluemap-data/maps/overworld")
+        if what is None:
+            f.add_argument("--what", nargs="+", choices=sorted(FINDERS), default=sorted(FINDERS),
+                           help="what to look for (default: all)")
+        f.add_argument("-o", "--out", help="CSV file to write (default: <map_dir>/<what>.csv)")
+        f.add_argument("--textures", help="textures.json (default: <map_dir>/textures.json)")
+        f.add_argument("--settings", help="settings.json (default: <map_dir>/settings.json)")
+        f.add_argument("--texture", help="find other blocks instead: texture regex, e.g. 'diamond_ore$'")
+        f.add_argument("--workers", type=int, default=4)
+        f.set_defaults(func=_cmd_find, **({"what": what} if what else {}))
+
+    add_find("find", "list spawners and containers in a downloaded map", None)
+    add_find("spawners", "list spawners in a downloaded map (same as find --what spawners)", ["spawners"])
+    add_find("containers", "list chests and other containers (same as find --what containers)",
+             ["containers"])
 
     t = sub.add_parser("path", help="tile path for a world block position")
     t.add_argument("x", type=int)

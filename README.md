@@ -43,36 +43,49 @@ this was exact: 0 tiles missed, 0 requests wasted.
 hires tiles. Use `--bbox`, `--no-hires` (lowres only) or `--max-hires N` (closest to the start
 position first) to keep it manageable. Use `--workers` and `--delay` to stay polite to the server.
 
-### Spawners
+### Spawners and containers
 
-While downloading, every hires tile is checked for spawners. Their positions go to
-`bluemap-data/maps/<map>/spawners.csv`:
+While downloading, every hires tile is checked for spawners and containers. They're written to
+`bluemap-data/maps/<map>/spawners.csv` and `containers.csv`, one row per block:
 
 ```
-x,y,z,type,sunlight,blocklight,tile
-51,82,-282,spawner,0,0,tiles/0/x1/z-9.prbm.gz
+x,y,z,type,detail,sunlight,blocklight,tile
+-806,64,408,chest,double,15,12,tiles/0/x-2/6/z1/2.prbm.gz
+51,82,-282,spawner,,0,0,tiles/0/x1/z-9.prbm.gz
 ```
 
-`type` is `spawner`, `trial_spawner` or `trial_spawner_ominous`. Separate runs add up: rows for
-tiles that weren't part of a run are kept. Use `--no-spawners` to turn it off. To rebuild the
-list from tiles already on disk:
+| File | Types |
+|---|---|
+| `spawners.csv` | `spawner`, `trial_spawner`, `trial_spawner_ominous` |
+| `containers.csv` | `chest`, `trapped_chest`, `ender_chest`, `copper_chest` (and `exposed_`/`weathered_`/`oxidized_`), `barrel`, `shulker_box`, `hopper`, `dispenser`, `dropper`, `furnace`, `blast_furnace`, `smoker`, `brewing_stand`, `crafter`, `decorated_pot`, `chiseled_bookshelf` |
+
+`detail` is `double` for each half of a double chest and the dye colour for shulker boxes
+(`blue`, `undyed`, …). Furnaces, dispensers and droppers share side and top textures, so if
+only those are visible the type is `furnace/dispenser/dropper`.
+
+Separate runs add up: rows for tiles that weren't part of a run are kept. `--no-spawners` and
+`--no-containers` turn them off. To rebuild the lists from tiles already on disk:
 
 ```bash
-bluemap-scrape spawners bluemap-data/maps/overworld
+bluemap-scrape find bluemap-data/maps/overworld
 ```
 
-The same command finds other blocks by texture, e.g. `--texture 'diamond_ore$' -o diamonds.csv`.
+`bluemap-scrape spawners …` and `bluemap-scrape containers …` do one of the two. The same
+commands find other blocks by texture, e.g. `--texture 'diamond_ore$' -o diamonds.csv`.
 
 What you can and can't get:
 
-- **The mob type isn't available.** It's in the spawner's block-entity data, which BlueMap
-  doesn't put into tiles.
-- Spawners are found even when fully buried, because the spawner model's inner faces are never
-  culled.
-- **But BlueMap's cave removal still applies.** With the default overworld settings, unlit faces
-  below y=55 are dropped, so most dungeon and trial-chamber spawners aren't in the tiles at all.
-  The Nether and End keep everything by default; on the demo Nether a 1000×1000 area gave 6
-  fortress blaze spawners.
+- **Contents aren't available**: no chest items and no spawner mob type. These are block-entity
+  data, which BlueMap doesn't put into tiles. Waxed copper chests look like unwaxed ones.
+- Minecarts with chests and other entities aren't found; BlueMap doesn't render entities by default.
+- A container is found if at least one of its faces is in the tile. Chests are smaller than a
+  block, so they're never culled by their neighbours. Full blocks like barrels disappear when
+  completely surrounded by solid blocks. Spawners are found even when buried, because their
+  inner faces are never culled.
+- **BlueMap's cave removal still applies.** With the default overworld settings, unlit faces
+  below y=55 are dropped, so most dungeon chests, trial-chamber spawners and so on aren't in the
+  tiles at all. The Nether and End keep everything by default; on the demo Nether a 1000×1000 area
+  gave 6 fortress blaze spawners.
 
 Other options: `--all` (every map), `--refresh` (re-download), `--probe-empty` (also request hires
 positions where lowres shows nothing visible), `--timeout`, `--retries`.
