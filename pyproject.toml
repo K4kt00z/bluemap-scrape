@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bluemap-scrape"
+version = "0.1.0"
+description = "Decode BlueMap hires (.prbm) map tiles into block faces"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { file = "LICENSE" }
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+bluemap-scrape = "bluemap_scrape.cli:main"
+
+[tool.setuptools]
+packages = ["bluemap_scrape"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
